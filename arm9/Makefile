@@ -17,8 +17,13 @@ LIBS    += -lm
 include ../Makefile.common
 include ../Makefile.build
 
+# Splitting arm9.elf leaves empty segments behind, which objcopy always warns about.
+# Drop that one message and keep everything else, including the exit status.
+split_elf = @log=$$($(OBJCOPY) -O elf32-littlearm $(1) $< $@ 2>&1); status=$$?; \
+	if [ -n "$$log" ]; then printf '%s\n' "$$log" | grep -v 'empty loadable segment' >&2; fi; exit $$status
+
 arm9_data.elf: arm9.elf
-	$(OBJCOPY) -O elf32-littlearm -j .rodata* -j .data* -j .bss* $< $@
+	$(call split_elf,-j .rodata* -j .data* -j .bss*)
 
 arm9_code.elf: arm9.elf
-	$(OBJCOPY) -O elf32-littlearm -j .text* -j .vectors* $< $@
+	$(call split_elf,-j .text* -j .vectors*)
