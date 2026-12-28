@@ -27,7 +27,7 @@
 #include <spi.h>
 
 #define CPAD_THRESH_X (750)
-#define CPAD_THRESH_Y (150)
+#define CPAD_THRESH_Y (400)
 
 /* SPI stuff */
 static void CODEC_WriteRead(u32 *txb, u8 txl, u32 *rxb, u8 rxl)
