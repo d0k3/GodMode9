@@ -49,14 +49,13 @@ bool cardPolledTransfer(u32 flags, u32 *destination, u32 length, const u8 *comma
 	u32 received = 0;
 	u64 begin = timer_start();
 	do {
-		if (timer_ticks(begin) >= TICKS_PER_SEC * 2) return false;
 		// Read data if available
 		if (REG_ROMCTRL & CARD_DATA_READY) {
 			data=CARD_DATA_RD;
 			if (received < length && destination)
 				destination[received] = data;
 			received++;
-		}
+		} else if (timer_ticks(begin) >= TICKS_PER_SEC * 2) return false; // only while no data arrives
 	} while (REG_ROMCTRL & CARD_BUSY);
 	return received >= length;
 }
