@@ -1412,6 +1412,8 @@ bool ShowProgress(u64 current, u64 total, const char* opstr)
 {
     static u32 last_prog_width = 0;
     static u64 timer = 0;
+    static u64 cancel_start_msec = (u64)-1;
+
     const u32 bar_width = 240;
     const u32 bar_height = 12;
     const u32 bar_pos_x = (SCREEN_WIDTH_MAIN - bar_width) / 2;
@@ -1424,12 +1426,34 @@ bool ShowProgress(u64 current, u64 total, const char* opstr)
 
     static u64 last_msec_elapsed = 0;
     static u64 last_sec_remain = 0;
+
+    bool b_pressed = CheckButton(BUTTON_B);
+
     if (!current) {
         timer = timer_start();
         last_sec_remain = 0;
-    } else if (timer_msec(timer) < last_msec_elapsed + PROGRESS_REFRESH_RATE) return !CheckButton(BUTTON_B);
-    last_msec_elapsed = timer_msec(timer);
-    u64 sec_elapsed = (total > 0) ? timer_sec( timer ) : 0;
+        cancel_start_msec = b_pressed ? (u64)-1 : 0;
+    }
+
+    u64 msec_elapsed = timer_msec(timer);
+
+    if (current) {
+        if (!b_pressed) {
+            cancel_start_msec = 0;
+        } else if (cancel_start_msec == 0) {
+            cancel_start_msec = msec_elapsed + 1;
+        } else if (cancel_start_msec != (u64)-1 &&
+                   msec_elapsed + 1 - cancel_start_msec >= 1000) {
+            return false;
+        }
+
+        if (msec_elapsed < last_msec_elapsed + PROGRESS_REFRESH_RATE)
+            return true;
+    }
+
+    last_msec_elapsed = msec_elapsed;
+
+    u64 sec_elapsed = (total > 0) ? timer_sec(timer) : 0;
     u64 sec_total = (current > 0) ? (sec_elapsed * total) / current : 0;
     u64 sec_remain = (!last_sec_remain) ? (sec_total - sec_elapsed) : ((last_sec_remain + (sec_total - sec_elapsed) + 1) / 2);
     if (sec_remain >= 60 * 60) sec_remain = 60 * 60 - 1;
@@ -1447,6 +1471,7 @@ bool ShowProgress(u64 current, u64 total, const char* opstr)
     snprintf(tempstr, sizeof(tempstr), "%s (%lu%%)", progstr, prog_percent);
     ResizeString(progstr, tempstr, bar_width / FONT_WIDTH_EXT, 8, false);
     DrawString(MAIN_SCREEN, progstr, bar_pos_x, text_pos_y, COLOR_STD_FONT, COLOR_STD_BG);
+
     if (sec_elapsed >= 1) {
         if (sec_remain >= 3600) {
             snprintf(tempstr, sizeof(tempstr), STR_ETA_N_HOUR_N_MIN_N_SEC, (sec_remain / 3600), (sec_remain / 60) % 60, sec_remain % 60);
@@ -1457,11 +1482,12 @@ bool ShowProgress(u64 current, u64 total, const char* opstr)
         DrawString(MAIN_SCREEN, progstr, bar_pos_x + bar_width - 1 - (FONT_WIDTH_EXT * 16),
             bar_pos_y - line_height - 1, COLOR_STD_FONT, COLOR_STD_BG);
     }
+
     DrawString(MAIN_SCREEN, STR_HOLD_B_TO_CANCEL, bar_pos_x + 2, text_pos_y + 14, COLOR_STD_FONT, COLOR_STD_BG);
 
     last_prog_width = prog_width;
 
-    return !CheckButton(BUTTON_B);
+    return true;
 }
 
 int ShowBrightnessConfig(int set_brightness)
