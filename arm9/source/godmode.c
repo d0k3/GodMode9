@@ -933,7 +933,7 @@ u32 ShaCalculator(const char* path, bool sha1) {
         bool have_sha = (FileGetData(sha_path, sha_file, hashlen, 0) == hashlen);
         bool match_sha = have_sha && (memcmp(hash, sha_file, hashlen) == 0);
         bool match_prev = (memcmp(hash, hash_prev, hashlen) == 0);
-        bool write_sha = (!have_sha || !match_sha) && (drvtype & (DRV_SDCARD|DRV_FLASHCART));
+        bool write_sha = (!have_sha || !match_sha) && (drvtype & (DRV_SDCARD|DRV_FLASHCART)); // writing only on SD
         char hash_str[32+1+32+1];
         if (sha1)
             snprintf(hash_str, sizeof(hash_str), "%016llX%04X\n%016llX%04X", getbe64(hash + 0), getbe16(hash + 8),
@@ -1621,10 +1621,7 @@ u32 FileHandlerMenu(char* current_path, u32* cursor, u32* scroll, PaneData** pan
         if (clipboard->n_entries && (DriveType(clipboard->entry[0].path) & DRV_IMAGE))
             clipboard->n_entries = 0; // remove last mounted image clipboard entries
         SetTitleManagerMode(false); // disable title manager mode
-        if (!InitImgFS((filetype & GAME_TMD) ? cxi_path : file_path)) {
-            ShowPrompt(false, "%s", STR_MOUNTING_IMAGE_FAILED);
-            return 0;
-        }
+        InitImgFS((filetype & GAME_TMD) ? cxi_path : file_path);
 
         const char* drv_path = NULL; // find path of mounted drive
         for (u32 i = 0; i < (sizeof(mnt_drv_paths) / sizeof(const char*)); i++) {
@@ -2900,12 +2897,10 @@ u32 GodMode(int entrypoint) {
                 ClearScreenF(false, true, COLOR_STD_BG);
                 GetDirContents(current_dir, current_path);
             } else if (switched && (pad_state & BUTTON_X)) { // unmount image
-                if (GetMountState() && (SyncImage() != FR_OK)) {
-                    ShowPrompt(false, "%s", STR_IMAGE_UNMOUNT_FAILED);
-                } else {
-                    InvalidateDriveReferences(DRV_IMAGE, current_path, &cursor, &scroll, &last_clipboard_size);
-                    InitImgFS(NULL);
-                }
+                if (clipboard->n_entries && (DriveType(clipboard->entry[0].path) & DRV_IMAGE))
+                    clipboard->n_entries = 0; // remove last mounted image clipboard entries
+                SetTitleManagerMode(false);
+                InitImgFS(NULL);
                 ClearScreenF(false, true, COLOR_STD_BG);
                 GetDirContents(current_dir, current_path);
             } else if (switched && (pad_state & BUTTON_Y)) {
@@ -3174,11 +3169,12 @@ u32 GodMode(int entrypoint) {
             GetDirContents(current_dir, current_path);
         } else if ((pad_state & SD_EJECT) && CheckSDMountState()) {
             ShowPrompt(false, "%s", STR_UNEXPECTED_SD_CARD_REMOVAL_TO_PREVENT_DATA_LOSS_UNMOUNT_BEFORE_EJECT);
-            u32 types = DRV_SDCARD | DRV_ALIAS | DRV_EMUNAND;
-            if (DriveType(GetMountPath()) & types) types |= DRV_IMAGE;
-            InvalidateDriveReferences(types, current_path, &cursor, &scroll, &last_clipboard_size);
+            DeinitExtFS();
             DeinitSDCardFS();
             InitExtFS();
+            if (clipboard->n_entries && (DriveType(clipboard->entry[0].path) &
+                (DRV_SDCARD|DRV_ALIAS|DRV_EMUNAND|DRV_IMAGE)))
+                clipboard->n_entries = 0; // remove SD clipboard entries
             GetDirContents(current_dir, current_path);
         }
     }

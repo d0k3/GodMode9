@@ -46,7 +46,7 @@ static bool ResetCardSlot(void)
 
     REG_CARDSTATUS = 3u<<2;     // Request power off
     u64 begin = timer_start();
-    while (REG_CARDSTATUS != 0)
+    while (REG_CARDSTATUS != 0) // Aotomatically changes to 0 (off)
         if (timer_ticks(begin) >= TICKS_PER_SEC * 2) return false;
     wait_msec(1*2);
 

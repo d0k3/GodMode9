@@ -40,7 +40,6 @@ bool InitExtFS() {
 }
 
 bool InitImgFS(const char* path) {
-    if (path && (DriveType(path) & DRV_IMAGE)) return false;
     // find drive # of the last image FAT drive
     u32 drv_i = FAT_IMAGE_FIRST;
     for (; drv_i < FAT_IMAGE_END; drv_i++) {
@@ -89,7 +88,8 @@ void DeinitExtFS() {
     InitImgFS(NULL);
     SetupNandSdDrive(NULL, NULL, NULL, 0);
     SetupNandSdDrive(NULL, NULL, NULL, 1);
-    for (u32 i = NORM_FS - 1; i > 0; i--) {
+    // the DSpico SD stays mounted, InitExtFS would not mount it again
+    for (u32 i = FAT_IMAGE_END - 1; i > 0; i--) {
         if (fs_mounted[i]) {
             f_mount(NULL, GetFatDrivePath(i), 1);
             fs_mounted[i] = false;
