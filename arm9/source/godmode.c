@@ -160,13 +160,35 @@ u32 SplashInit(const char* modestr) {
     return 0;
 }
 
-// returns the message to show, strings are only set once the language is loaded
-static const char** InitCartStorage(void) {
-    bool cart_ok = InitVCartDrive();
-    if (!cart_ok) return CART_STATE ? &STR_CART_INIT_FAILED : NULL;
+static bool cart_present = false; // as seen by the last cart init
+
+// returns the message to show, or NULL
+static const char* InitCartStorage(bool slow_sd) {
+    cart_present = (CART_STATE != 0);
+    bool cart_ok = InitVCartDrive(slow_sd);
+    if (!cart_ok) return CART_STATE ? STR_CART_INIT_FAILED_RETRY : NULL;
     if (VCartDSpicoProbeFailed() || (GetVCartDSpicoSize() && !InitFlashcartFS()))
-        return &STR_FLASHCART_MOUNT_FAILED;
+        return STR_FLASHCART_MOUNT_FAILED;
     return NULL;
+}
+
+static void InitCartStorageRetry(void) {
+    const char* error = InitCartStorage(false);
+    while (error && ShowPrompt(true, "%s", error))
+        error = InitCartStorage(true);
+}
+
+// ordinary carts are left alone at startup, they are initialized once C: is opened
+// a DSpico without a usable microSD stops answering, so unreadable carts are not skipped
+static void StartCartStorage(bool ask) {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    cart_present = (CART_STATE != 0);
+    if (!cart_present || IsOrdinaryCart()) return;
+    if (ask) InitCartStorageRetry();
+    else InitCartStorage(false);
+    RecheckVCartDrive();
 }
 
 #ifndef SCRIPT_RUNNER
@@ -1058,12 +1080,17 @@ static void UnmountCartStorage(char* current_path, u32* cursor, u32* scroll, u32
 
 static void HandleCartChange(u32 event, char* current_path, u32* cursor, u32* scroll, u32* last_clipboard_size) {
     bool unexpected = IsMountedFlashcart() && (event & CART_EJECT);
+    bool in_cart = DriveType(current_path) & DRV_CART;
     UnmountCartStorage(current_path, cursor, scroll, last_clipboard_size);
     if (unexpected)
         ShowPrompt(false, "%s", STR_UNEXPECTED_DSPICO_REMOVAL_TO_PREVENT_DATA_LOSS_UNMOUNT_BEFORE_EJECT);
-    const char** cart_error = InitCartStorage();
-    if (cart_error && (event & CART_INSERT))
-        ShowPrompt(false, "%s", *cart_error);
+    // other folders are not affected, keep their cursor and marks and don't ask for a retry there
+    if (*current_path) {
+        InitCartStorage(false);
+        return;
+    }
+    InitCartStorageRetry();
+    if (in_cart) strcpy(current_path, "C:"); // stay there and show the new cart
     GetDirContents(current_dir, current_path);
 }
 
@@ -2516,7 +2543,6 @@ u32 GodMode(int entrypoint) {
     int mark_next = -1;
     u32 last_write_perm = GetWritePermissions();
     u32 last_clipboard_size = 0;
-    bool cart_present = false;
 
     bool bootloader = IS_UNLOCKED && (entrypoint == ENTRY_NANDBOOT);
     bool bootmenu = bootloader && (BOOTMENU_KEY != BUTTON_START) && CheckButton(BOOTMENU_KEY);
@@ -2559,8 +2585,6 @@ u32 GodMode(int entrypoint) {
     AutoEmuNandBase(true);
     InitNandCrypto(true); // (entrypoint != ENTRY_B9S);
     InitExtFS();
-    cart_present = (CART_STATE != 0);
-    const char** cart_error = InitCartStorage();
     if (!CalibrateTouchFromSupportFile())
         CalibrateTouchFromFlash();
 
@@ -2571,8 +2595,9 @@ u32 GodMode(int entrypoint) {
 
     // load font and language, ask if language is not set up
     LoadLanguageAndFont(true);
-    if (cart_error)
-        ShowPrompt(false, "%s", *cart_error);
+
+    // a cart must not delay or stop the bootloader
+    if (!bootloader) StartCartStorage(true);
 
     // check for embedded essential backup
     if (((entrypoint == ENTRY_NANDBOOT) || (entrypoint == ENTRY_B9S)) &&
@@ -2625,6 +2650,7 @@ u32 GodMode(int entrypoint) {
             } else if ((user_select == 3) && (FileSelectorSupport(loadpath, STR_BOOTLOADER_PAYLOADS_MENU_SELECT_PAYLOAD, PAYLOADS_DIR, "*.firm"))) {
                 BootFirmHandler(loadpath, false, false);
             } else if ((user_select == 4) && (FileSelectorSupport(loadpath, STR_BOOTLOADER_SCRIPTS_MENU_SELECT_SCRIPT, SCRIPTS_DIR, "*.gm9"))) {
+                StartCartStorage(true);
                 ExecuteGM9Script(loadpath);
             } else if (user_select == 5) {
                 exit_mode = GODMODE_EXIT_POWEROFF;
@@ -2653,6 +2679,7 @@ u32 GodMode(int entrypoint) {
     }
 
     if (godmode9) {
+        StartCartStorage(true);
         current_dir = (DirStruct*) malloc(sizeof(DirStruct));
         clipboard = (DirStruct*) malloc(sizeof(DirStruct));
         panedata = (PaneData*) malloc(N_PANES * sizeof(PaneData));
@@ -2674,7 +2701,6 @@ u32 GodMode(int entrypoint) {
         if ((cart_present != cart_now) || (IsMountedFlashcart() && !GetVCartDSpicoSize())) {
             HandleCartChange(cart_now ? CART_INSERT : CART_EJECT,
                 current_path, &cursor, &scroll, &last_clipboard_size);
-            cart_present = cart_now;
         }
         // basic sanity checking
         if (!current_dir->n_entries) { // current dir is empty -> revert to root
@@ -2891,8 +2917,8 @@ u32 GodMode(int entrypoint) {
                         if (!DeinitFlashcartFS())
                             ShowPrompt(false, "%s", STR_FLASHCART_UNMOUNT_FAILED);
                     } else ShowPrompt(false, "%s", STR_FLASHCART_UNMOUNT_FAILED);
-                } else if (!InitFlashcartFS()) {
-                    ShowPrompt(false, "%s", STR_FLASHCART_MOUNT_FAILED);
+                } else {
+                    InitCartStorageRetry(); // the microSD may have been changed, start it again
                 }
                 ClearScreenF(false, true, COLOR_STD_BG);
                 GetDirContents(current_dir, current_path);
@@ -3160,7 +3186,6 @@ u32 GodMode(int entrypoint) {
             }
         } else if (pad_state & (CART_INSERT|CART_EJECT)) {
             HandleCartChange(pad_state, current_path, &cursor, &scroll, &last_clipboard_size);
-            cart_present = (CART_STATE != 0);
         } else if (pad_state & SD_INSERT) {
             while (!InitSDCardFS() && ShowPrompt(true, "%s", STR_INITIALIZING_SD_FAILED_RETRY));
             ClearScreenF(true, true, COLOR_STD_BG);
@@ -3202,7 +3227,7 @@ u32 ScriptRunner(int entrypoint) {
     AutoEmuNandBase(true);
     InitNandCrypto(entrypoint != ENTRY_B9S);
     InitExtFS();
-    InitCartStorage();
+    StartCartStorage(false);
     if (!CalibrateTouchFromSupportFile())
         CalibrateTouchFromFlash();
 

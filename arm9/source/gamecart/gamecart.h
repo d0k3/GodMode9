@@ -35,6 +35,7 @@ typedef struct {
 u32 GetCartName(char* name, CartData* cdata);
 u32 GetCartInfoString(char* info, size_t info_size, CartData* cdata);
 u32 SetSecureAreaEncryption(bool encrypted);
+bool IsOrdinaryCart(void); // readable and not a DSpico, only reads the cart ID and header
 u32 InitCartRead(CartData* cdata);
 u32 ReadCartSectors(void* buffer, u32 sector, u32 count, CartData* cdata, bool card2_blanking);
 u32 ReadCartBytes(void* buffer, u64 offset, u64 count, CartData* cdata, bool card2_blanking);

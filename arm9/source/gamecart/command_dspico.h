@@ -5,9 +5,9 @@
 // DSpico SD access, needs a normal NTR init (InitCartRead) first
 // ROM reads stop working until InitCartRead runs again
 
-bool DSpico_CheckGameCode(const u8* header); // NTR header game code, as used by GodMode9i
-bool DSpico_Enter(void);
-void DSpico_Reset(void); // card was re-initialized into ROM mode
+bool DSpico_CheckCart(const u8* header, u32 cart_id);
+bool DSpico_Enter(u32 settle_ms, bool same_card); // same_card: fail if the microSD was changed
+void DSpico_Reset(void); // clears the state flags only, used when the cart is initialized again
 bool DSpico_IsReady(void);
 bool DSpico_IsDirty(void);
 int DSpico_ReadSectors(void* buffer, u32 sector, u32 count);

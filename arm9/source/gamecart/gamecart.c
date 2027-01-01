@@ -162,6 +162,14 @@ static u32 GetCtrCartSaveSize(CartData* cdata) {
     }
 }
 
+bool IsOrdinaryCart(void) {
+    u8 ALIGN(4) header[0x1000];
+    DSpico_Reset();
+    if (!CART_INSERTED || !Cart_Init()) return false;
+    if (Cart_GetID() & 0x10000000) return true; // CTR cartridge
+    return NTR_CmdReadHeader(header) && *header && !DSpico_CheckCart(header, Cart_GetID());
+}
+
 u32 InitCartRead(CartData* cdata) {
     get_dstime(&init_time);
     DSpico_Reset();
@@ -265,7 +273,7 @@ u32 InitCartRead(CartData* cdata) {
         cdata->arm9i_rom_offset = 0;
 
         // DSpico serves a DSi ROM with odd TWL offsets, treat as plain NTR
-        bool dspico = DSpico_CheckGameCode(cdata->header);
+        bool dspico = DSpico_CheckCart(cdata->header, cdata->cart_id);
 
         // TWL header
         if ((nds_header->unit_code != 0x00) && !dspico) { // DSi or NDS+DSi
@@ -329,6 +337,8 @@ u32 ReadCartSectors(void* buffer, u32 sector, u32 count, CartData* cdata, bool c
         count -= header_count;
     }
     if (!count) return 0;
+    // the DSpico does not serve ROM data while its SD is in use
+    if (DSpico_IsDirty()) return 1;
     // actual cart reads
     if (cdata->cart_type & CART_CTR) {
         // don't read more than 1MB at once

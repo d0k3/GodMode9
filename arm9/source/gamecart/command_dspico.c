@@ -3,6 +3,7 @@
 #include "command_dspico.h"
 #include "protocol.h"
 #include "protocol_ntr.h"
+#include "crc32.h"
 #include "timer.h"
 
 #define DSPICO_LEN_0    NTRCARD_PAGESIZE_0
@@ -10,15 +11,17 @@
 #define DSPICO_LEN_512  NTRCARD_PAGESIZE_512
 
 #define DSPICO_PROBE_TICKS ((u64)(TICKS_PER_SEC * 2))
-#define DSPICO_SETTLE_MS    500 // GodMode9i waits ~30 frames after card init
+#define DSPICO_STALL_TICKS ((u64)(TICKS_PER_SEC * 10)) // the card may be busy for a while after a write
+#define DSPICO_MAX_WORDS   0x1000 // more than any transfer, ends a data phase that never stops
 
 static u64 sd_size = 0;
+static u32 sd_crc = 0; // CRC of sector 0, tells microSD cards apart
 static bool sd_dirty = false; // not in ROM mode, needs InitCartRead
 static bool sd_ready = false;
 static bool probing = false;
 static u64 probe_begin;
 
-// normal transfers wait like the DLDI driver, only the probe has a timeout
+// the probe has a short overall limit, normal transfers only stop when nothing moves for a long time
 static bool DSpico_CartPresent(void) {
     return !(REG_CARDSTATUS & 0x1);
 }
@@ -51,6 +54,8 @@ static bool DSpico_Transfer(u64 cmd, u32 flags, void* buffer, u32 words, bool wr
     u32* data32 = (u32*) buffer;
     bool aligned = !(((u32) buffer) & 3);
     u32 done = 0;
+    u32 idle = 0;
+    u64 idle_begin = 0;
     REG_NTRCARDMCNT = NTRCARD_CR1_ENABLE;
     DSpico_SetCmd(cmd);
     REG_NTRCARDROMCNT = flags | (write ? NTRCARD_WR : 0);
@@ -73,8 +78,16 @@ static bool DSpico_Transfer(u64 cmd, u32 flags, void* buffer, u32 words, bool wr
                     else memcpy(data + (done * 4), &word, 4);
                 }
             }
-            done++;
-        } else if (!DSpico_CartPresent()) return false;
+            if (++done > DSPICO_MAX_WORDS) return false;
+            idle = 0;
+        } else {
+            if (!DSpico_CartPresent()) return false;
+            // reading the timer on every pass would slow transfers down
+            if (!(++idle & 0xFF)) {
+                if (idle == 0x100) idle_begin = timer_start();
+                else if (timer_ticks(idle_begin) >= DSPICO_STALL_TICKS) return false;
+            }
+        }
     } while (ctrl & NTRCARD_BUSY);
     return done >= words;
 }
@@ -86,12 +99,15 @@ static bool DSpico_RequestRead(u32 sector) {
 
 static bool DSpico_PollReady(void) {
     u32 result = 0;
+    u64 wait_begin = 0;
     while (true) {
         if (probing && !DSpico_CanWait()) return false;
         if (!DSpico_Transfer(0xE400000000000000ull,
             DSpico_Flags(DSPICO_LEN_4, 4, 0, true), &result, 1, false)) return false;
         if (result == 1) return true;
         if (!DSpico_CartPresent()) return false;
+        if (!wait_begin) wait_begin = timer_start();
+        else if (timer_ticks(wait_begin) >= DSPICO_STALL_TICKS) return false;
     }
 }
 
@@ -107,12 +123,14 @@ static bool DSpico_SendWrite(const void* buffer, u32 sector, bool first, bool la
         (void*) buffer, 128, true);
 }
 
-bool DSpico_CheckGameCode(const u8* header) {
-    return (memcmp(header + 0x0C, "DSPI", 4) == 0) || (memcmp(header + 0x0C, "NTRJ", 4) == 0);
+bool DSpico_CheckCart(const u8* header, u32 cart_id) {
+    if (memcmp(header + 0x0C, "DSPI", 4) == 0) return true;
+    // development carts use NTRJ too, only the card ID tells them apart
+    // bit 30 is set when the DSpico serves a DSi ROM
+    return (memcmp(header + 0x0C, "NTRJ", 4) == 0) && ((cart_id & ~0x40000000u) == 0x800000C2);
 }
 
-// the DSpico has no command for the SD size yet, so it is derived from the partition table
-// (see https://github.com/LNH-team/dspico-firmware/pull/7)
+// the DSpico has no command for the SD size, so it is derived from the partition table
 static u64 DSpico_DetectSize(const u8* sector0) {
     if ((sector0[0x1FE] != 0x55) || (sector0[0x1FF] != 0xAA)) return 0;
     // FAT volume without a partition table, checked first like FatFs does
@@ -136,7 +154,7 @@ static u64 DSpico_DetectSize(const u8* sector0) {
     return size * 0x200;
 }
 
-static bool DSpico_Probe(void) {
+static bool DSpico_Probe(bool same_card) {
     // disable the KEY2 scrambler
     if (!DSpico_Transfer(0xFC00000000000000ull,
         DSpico_Flags(DSPICO_LEN_0, 0, 24, false), NULL, 0, false)) return false;
@@ -155,21 +173,24 @@ static bool DSpico_Probe(void) {
     u8 ALIGN(32) sector0[0x200];
     int probe_res = DSpico_ReadSectors(sector0, 0, 1);
     if (probe_res != 0) return false;
+    u32 crc = crc32_calculate(~0u, sector0, sizeof(sector0));
+    if (same_card && (crc != sd_crc)) return false;
+    sd_crc = crc;
     sd_size = DSpico_DetectSize(sector0);
     if (!sd_size) return false;
     sd_ready = true;
     return true;
 }
 
-bool DSpico_Enter(void) {
+bool DSpico_Enter(u32 settle_ms, bool same_card) {
     sd_size = 0;
     sd_ready = false;
     sd_dirty = true;
 
-    wait_msec(DSPICO_SETTLE_MS);
+    wait_msec(settle_ms);
     probe_begin = timer_start();
     probing = true;
-    bool ready = DSpico_Probe();
+    bool ready = DSpico_Probe(same_card);
     probing = false;
     return ready;
 }
@@ -190,30 +211,42 @@ u64 DSpico_GetSdSize(void) {
     return sd_size;
 }
 
-int DSpico_ReadSectors(void* buffer, u32 sector, u32 count) {
-    u8* ptr = (u8*) buffer;
-    if (!count) return 0;
-    if (!DSpico_RequestRead(sector)) return -1;
+// after an aborted transfer another SD command can crash the cart, only a new cart init recovers it
+static int DSpico_EndTransfer(bool success) {
+    if (success) return 0;
+    sd_ready = false;
+    sd_size = 0;
+    return -1;
+}
+
+static bool DSpico_DoRead(u8* ptr, u32 sector, u32 count) {
+    if (!DSpico_RequestRead(sector)) return false;
     for (u32 i = 0; i < count; i++) {
-        if (!DSpico_PollReady() || !DSpico_GetData(ptr + (i * 0x200))) return -1;
+        if (!DSpico_PollReady() || !DSpico_GetData(ptr + (i * 0x200))) return false;
     }
     // return the card to its idle state
-    return DSpico_PollReady() ? 0 : -1;
+    return DSpico_PollReady();
+}
+
+static bool DSpico_DoWrite(const u8* ptr, u32 sector, u32 count) {
+    if (count == 1) {
+        if (!DSpico_SendWrite(ptr, sector, true, true)) return false;
+    } else {
+        if (!DSpico_SendWrite(ptr, sector, true, false)) return false;
+        for (u32 i = 1; i < count - 1; i++) {
+            if (!DSpico_SendWrite(ptr + (i * 0x200), sector + i, false, false)) return false;
+            if (!DSpico_PollReady()) return false;
+        }
+        if (!DSpico_SendWrite(ptr + ((count - 1) * 0x200), sector + count - 1, false, true)) return false;
+        if (!DSpico_PollReady()) return false;
+    }
+    return DSpico_PollReady();
+}
+
+int DSpico_ReadSectors(void* buffer, u32 sector, u32 count) {
+    return DSpico_EndTransfer(!count || DSpico_DoRead((u8*) buffer, sector, count));
 }
 
 int DSpico_WriteSectors(const void* buffer, u32 sector, u32 count) {
-    const u8* ptr = (const u8*) buffer;
-    if (!count) return 0;
-    if (count == 1) {
-        if (!DSpico_SendWrite(ptr, sector, true, true)) return -1;
-    } else {
-        if (!DSpico_SendWrite(ptr, sector, true, false)) return -1;
-        for (u32 i = 1; i < count - 1; i++) {
-            if (!DSpico_SendWrite(ptr + (i * 0x200), sector + i, false, false)) return -1;
-            if (!DSpico_PollReady()) return -1;
-        }
-        if (!DSpico_SendWrite(ptr + ((count - 1) * 0x200), sector + count - 1, false, true)) return -1;
-        if (!DSpico_PollReady()) return -1;
-    }
-    return DSpico_PollReady() ? 0 : -1;
+    return DSpico_EndTransfer(!count || DSpico_DoWrite((const u8*) buffer, sector, count));
 }
