@@ -47,6 +47,7 @@ bool cardPolledTransfer(u32 flags, u32 *destination, u32 length, const u8 *comma
 	cardWriteCommand(command);
 	REG_ROMCTRL = flags;
 	u32 received = 0;
+	u32 idle = 0;
 	u64 begin = timer_start();
 	do {
 		// Read data if available
@@ -54,8 +55,10 @@ bool cardPolledTransfer(u32 flags, u32 *destination, u32 length, const u8 *comma
 			data=CARD_DATA_RD;
 			if (received < length && destination)
 				destination[received] = data;
-			received++;
-		} else if (timer_ticks(begin) >= TICKS_PER_SEC * 2) return false; // only while no data arrives
+			if (++received > 0x1000) return false; // more than any block size, the data phase never ends
+		} else if (!(++idle & 0xFF) && (timer_ticks(begin) >= TICKS_PER_SEC * 2)) {
+			return false; // only while no data arrives, reading the timer on every pass is slow
+		}
 	} while (REG_ROMCTRL & CARD_BUSY);
 	return received >= length;
 }
