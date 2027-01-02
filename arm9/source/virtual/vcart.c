@@ -48,58 +48,28 @@ static bool EnterSdMode(void) {
     return ReinitCart() && StartDSpicoSd();
 }
 
-// one attempt, like native SD and cart access
-static int WriteSectorsOnce(const void* buffer, u32 sec, u32 n) {
-    return DSpico_WriteSectors(buffer, sec, n) == 0 ? 0 : -1;
-}
-
-static int ReadSectorsOnce(void* buffer, u32 sec, u32 n) {
-    return DSpico_ReadSectors(buffer, sec, n) == 0 ? 0 : -1;
-}
-
-int ReadVCartDSpicoBytes(void* buffer, u64 offset, u64 count) {
-    u8 ALIGN(32) sector[0x200];
+int ReadVCartDSpicoSectors(void* buffer, u32 sector, u32 count) {
     u8* buffer8 = (u8*) buffer;
     if (!EnterSdMode()) return -1;
     while (count) {
-        u32 sec = offset / 0x200;
-        u32 soff = offset % 0x200;
-        u32 len = min(0x200 - soff, count);
-        if (!soff && (len == 0x200)) {
-            u32 n = min(count / 0x200, 0x80);
-            if (ReadSectorsOnce(buffer8, sec, n) != 0) return -1;
-            len = n * 0x200;
-        } else {
-            if (ReadSectorsOnce(sector, sec, 1) != 0) return -1;
-            memcpy(buffer8, sector + soff, len);
-        }
-        buffer8 += len;
-        offset += len;
-        count -= len;
+        u32 n = min(count, 0x80);
+        if (DSpico_ReadSectors(buffer8, sector, n) != 0) return -1;
+        buffer8 += n * 0x200;
+        sector += n;
+        count -= n;
     }
     return 0;
 }
 
-int WriteVCartDSpicoBytes(const void* buffer, u64 offset, u64 count) {
-    u8 ALIGN(32) sector[0x200];
+int WriteVCartDSpicoSectors(const void* buffer, u32 sector, u32 count) {
     const u8* buffer8 = (const u8*) buffer;
     if (!EnterSdMode()) return -1;
     while (count) {
-        u32 sec = offset / 0x200;
-        u32 soff = offset % 0x200;
-        u32 len = min(0x200 - soff, count);
-        if (len == 0x200) {
-            u32 n = min(count / 0x200, 0x80);
-            if (WriteSectorsOnce(buffer8, sec, n) != 0) return -1;
-            len = n * 0x200;
-        } else {
-            if (ReadSectorsOnce(sector, sec, 1) != 0) return -1;
-            memcpy(sector + soff, buffer8, len);
-            if (WriteSectorsOnce(sector, sec, 1) != 0) return -1;
-        }
-        buffer8 += len;
-        offset += len;
-        count -= len;
+        u32 n = min(count, 0x80);
+        if (DSpico_WriteSectors(buffer8, sector, n) != 0) return -1;
+        buffer8 += n * 0x200;
+        sector += n;
+        count -= n;
     }
     return 0;
 }

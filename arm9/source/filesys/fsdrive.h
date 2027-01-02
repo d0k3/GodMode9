@@ -5,7 +5,6 @@
 #include "volume.h"
 
 #define NORM_FS  FAT_VOLUME_COUNT
-#define IMGN_FS  FAT_IMAGE_COUNT // image normal filesystems
 
 // primary drive types
 #define DRV_UNKNOWN     (0<<0)
@@ -44,7 +43,7 @@
         STR_LAB_VRAM_VIRTUAL, \
         STR_LAB_TITLE_MANAGER, \
         STR_LAB_LAST_SEARCH, \
-        "DSPICO SD"
+        STR_LAB_DSPICO_SD
 
 #define FS_DRVNUM \
     "0:", "1:", "2:", "3:", "A:", "S:", "4:", "5:", "6:", "B:", "E:", "7:", "8:", "9:", \
@@ -55,6 +54,8 @@ int DriveType(const char* path);
 
 /** Set search pattern / path / mode for special Z: drive **/
 void SetFSSearch(const char* pattern, const char* path);
+
+/** Get the path of the last search, empty if there was none **/
 const char* GetFSSearchPath(void);
 
 /** Enable title manager for special processing of mounted title.db **/

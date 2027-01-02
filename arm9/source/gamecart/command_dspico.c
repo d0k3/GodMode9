@@ -15,17 +15,17 @@
 #define DSPICO_MAX_WORDS   0x1000 // more than any transfer, ends a data phase that never stops
 
 static u64 sd_size = 0;
-static u32 sd_crc = 0; // CRC of sector 0, tells microSD cards apart
+static u32 sd_crc = 0; // CRC of sector 0, catches most microSD changes
 static bool sd_dirty = false; // not in ROM mode, needs InitCartRead
 static bool sd_ready = false;
 static bool probing = false;
 static u64 probe_begin;
 
-// the probe has a short overall limit, normal transfers only stop when nothing moves for a long time
 static bool DSpico_CartPresent(void) {
     return !(REG_CARDSTATUS & 0x1);
 }
 
+// the probe has a short overall limit, normal transfers only stop when nothing moves for a long time
 static bool DSpico_CanWait(void) {
     return DSpico_CartPresent() &&
         (!probing || (timer_ticks(probe_begin) < DSPICO_PROBE_TICKS));
@@ -125,7 +125,7 @@ static bool DSpico_SendWrite(const void* buffer, u32 sector, bool first, bool la
 
 bool DSpico_CheckCart(const u8* header, u32 cart_id) {
     if (memcmp(header + 0x0C, "DSPI", 4) == 0) return true;
-    // development carts use NTRJ too, only the card ID tells them apart
+    // other software uses NTRJ too, so the card ID has to match as well
     // bit 30 is set when the DSpico serves a DSi ROM
     return (memcmp(header + 0x0C, "NTRJ", 4) == 0) && ((cart_id & ~0x40000000u) == 0x800000C2);
 }
@@ -145,11 +145,10 @@ static u64 DSpico_DetectSize(const u8* sector0) {
     // MBR partition table
     for (u32 i = 0; i < 4; i++) {
         const u8* p = sector0 + 0x1BE + (i * 16);
-        if (((p[0] != 0x00) && (p[0] != 0x80)) || !p[4]) continue; // type must be set
         if (p[4] == 0xEE) continue; // GPT is not supported
         u64 start = getle32(p + 8);
         u64 count = getle32(p + 12);
-        if (count && ((start + count) > size)) size = start + count;
+        if (start && count && ((start + count) > size)) size = start + count;
     }
     return size * 0x200;
 }
@@ -211,7 +210,7 @@ u64 DSpico_GetSdSize(void) {
     return sd_size;
 }
 
-// after an aborted transfer another SD command can crash the cart, only a new cart init recovers it
+// after an aborted transfer another SD command can crash the cart, so a new cart init is needed first
 static int DSpico_EndTransfer(bool success) {
     if (success) return 0;
     sd_ready = false;

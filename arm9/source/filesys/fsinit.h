@@ -12,8 +12,10 @@ bool InitExtFS();
 // mount and init image file system
 bool InitImgFS(const char* path);
 
+// mount the SD card of a flashcart
 bool InitFlashcartFS(void);
-bool DeinitFlashcartFS(void);
+
+// returns the mount state of the flashcart SD card
 bool IsMountedFlashcart(void);
 
 // deinitialize external filesystem

@@ -19,14 +19,6 @@
 
 #define FREE_MIN_SECTORS 0x2000 // minimum sectors for the free drive to appear (4MB)
 
-// Volume2Partition resolution table
-PARTITION VolToPart[] = {
-    {0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0},
-    {5, 0}, {6, 0}, {7, 0}, {8, 0}, {9, 0}, {FAT_FLASHCART_VOLUME, 0}
-};
-
-STATIC_ASSERT(countof(VolToPart) == FAT_VOLUME_COUNT);
-
 #define FPDRV(pdrv) ((((pdrv) >= FAT_IMAGE_FIRST) && ((pdrv) < FAT_IMAGE_END) && !imgnand_mode) ? \
     (pdrv) + FAT_VOLUME_COUNT - FAT_IMAGE_FIRST : (pdrv))
 #define PART_INFO(pdrv) (DriveInfo + FPDRV(pdrv))
@@ -206,7 +198,7 @@ DRESULT disk_read (
     } else if (type == TYPE_FLASHCART) {
         if (!count || (sector >= PART_INFO(pdrv)->size) || (count > PART_INFO(pdrv)->size - sector))
             return RES_PARERR;
-        if (ReadVCartDSpicoBytes(buff, (u64) sector * 0x200, (u64) count * 0x200) != 0)
+        if (ReadVCartDSpicoSectors(buff, sector, count) != 0)
             return RES_ERROR;
     } else {
         FATpartition* fat_info = PART_INFO(pdrv);
@@ -249,7 +241,7 @@ DRESULT disk_write (
     } else if (type == TYPE_FLASHCART) {
         if (!count || (sector >= PART_INFO(pdrv)->size) || (count > PART_INFO(pdrv)->size - sector))
             return RES_PARERR;
-        if (WriteVCartDSpicoBytes(buff, (u64) sector * 0x200, (u64) count * 0x200) != 0)
+        if (WriteVCartDSpicoSectors(buff, sector, count) != 0)
             return RES_ERROR;
     } else {
         FATpartition* fat_info = PART_INFO(pdrv);

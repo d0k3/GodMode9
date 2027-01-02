@@ -80,3 +80,5 @@ bool NTR_CmdReadData (u32 offset, void* buffer)
 {
     return cardParamCommand (NTRCARD_CMD_DATA_READ, offset, ReadDataFlags | NTRCARD_ACTIVATE | NTRCARD_nRESET | NTRCARD_BLK_SIZE(1), (u32*)buffer, 0x200 / 4);
 }
+
+

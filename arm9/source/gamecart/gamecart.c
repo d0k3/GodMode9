@@ -272,7 +272,7 @@ u32 InitCartRead(CartData* cdata) {
         cdata->data_size = nds_header->ntr_rom_size;
         cdata->arm9i_rom_offset = 0;
 
-        // DSpico serves a DSi ROM with odd TWL offsets, treat as plain NTR
+        // the DSi area of the DSpico bootloader is too small for the checks below, treat as plain NTR
         bool dspico = DSpico_CheckCart(cdata->header, cdata->cart_id);
 
         // TWL header
@@ -304,9 +304,6 @@ u32 InitCartRead(CartData* cdata) {
 
         // store encrypted secure area
         memcpy(cdata->storage, secure_area_enc, 0x4000);
-
-        if (dspico && (cdata->data_size > cdata->cart_size))
-            cdata->cart_size = cdata->data_size;
 
         // last safety check
         if (cdata->data_size > cdata->cart_size) return 1;

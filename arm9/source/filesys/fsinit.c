@@ -73,13 +73,6 @@ bool InitFlashcartFS(void) {
     return fs_mounted[FAT_FLASHCART_VOLUME];
 }
 
-bool DeinitFlashcartFS(void) {
-    if ((DriveType(GetMountPath()) & DRV_FLASHCART) && (SyncImage() != FR_OK))
-        return false;
-    DismountDriveType(DRV_FLASHCART);
-    return true;
-}
-
 bool IsMountedFlashcart(void) {
     return fs_mounted[FAT_FLASHCART_VOLUME];
 }

@@ -164,9 +164,9 @@
 /---------------------------------------------------------------------------*/
 
 #include "volume.h"
-#define FF_VOLUMES		FAT_VOLUME_COUNT
+#define FF_VOLUMES		(10 + FAT_EXTRA_VOLUMES)
 /* Number of volumes (logical drives) to be used. (1-10)
-/  Volumes above 9 use string IDs; see the local guard in ff.c. */
+/  Volumes above 9 need string IDs (FF_STR_VOLUME_ID). */
 
 
 #define FF_STR_VOLUME_ID	1

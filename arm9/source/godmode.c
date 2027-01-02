@@ -2914,8 +2914,7 @@ u32 GodMode(int entrypoint) {
                     // flush the image before dropping references to it
                     if (!(types & DRV_IMAGE) || (SyncImage() == FR_OK)) {
                         InvalidateDriveReferences(types, current_path, &cursor, &scroll, &last_clipboard_size);
-                        if (!DeinitFlashcartFS())
-                            ShowPrompt(false, "%s", STR_FLASHCART_UNMOUNT_FAILED);
+                        DismountDriveType(DRV_FLASHCART);
                     } else ShowPrompt(false, "%s", STR_FLASHCART_UNMOUNT_FAILED);
                 } else {
                     InitCartStorageRetry(); // the microSD may have been changed, start it again
