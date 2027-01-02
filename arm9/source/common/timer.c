@@ -32,11 +32,19 @@ u64 timer_start( void ) {
 }*/
 
 u64 timer_ticks( u64 start_time ) {
+    u16 val0, val1, val2, val3;
+    // the counters are cascaded, read again if a lower one rolled over in between
+    do {
+        val3 = *TIMER_VAL3;
+        val2 = *TIMER_VAL2;
+        val1 = *TIMER_VAL1;
+        val0 = *TIMER_VAL0;
+    } while ((val1 != *TIMER_VAL1) || (val2 != *TIMER_VAL2) || (val3 != *TIMER_VAL3));
     u64 ticks = 0;
-    ticks |= (u64) *TIMER_VAL0 <<  0;
-    ticks |= (u64) *TIMER_VAL1 << 16;
-    ticks |= (u64) *TIMER_VAL2 << 32;
-    ticks |= (u64) *TIMER_VAL3 << 48;
+    ticks |= (u64) val0 <<  0;
+    ticks |= (u64) val1 << 16;
+    ticks |= (u64) val2 << 32;
+    ticks |= (u64) val3 << 48;
     return ticks - start_time;
 }
 

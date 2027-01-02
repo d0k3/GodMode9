@@ -2,8 +2,10 @@
 #include "fsdrive.h"
 #include "fsinit.h"
 #include "gamecart.h"
+#include "command_dspico.h"
 #include "image.h"
 #include "save_ctr.h"
+#include "hid.h"
 
 #define FAT_LIMIT   0x100000000
 #define VFLAG_DECRYPTED_SAVEGAME (1UL<<27)
@@ -15,12 +17,89 @@
 static CartData* cdata = NULL;
 static bool cart_init = false;
 static bool cart_checked = false;
+static bool cart_recheck = false;
 static bool enable_dec_ctr_save = false;
+static bool dspico_present = false;
+static bool dspico_probe_failed = false;
+static bool dspico_slow_sd = false;
+static size_t info_size = 0;
 
-u32 InitVCartDrive(void) {
+// InitCartRead clears cdata first, so nothing in it is valid after a failure
+static bool ReinitCart(void) {
+    cart_init = cdata && (InitCartRead(cdata) == 0);
+    return cart_init;
+}
+
+static bool EnterRomMode(void) {
+    return (cart_init && !DSpico_IsDirty()) || ReinitCart();
+}
+
+// while H: is mounted FatFs has cached data, only the same microSD may be used again
+static bool StartDSpicoSd(void) {
+    return DSpico_Enter(dspico_slow_sd ? 3000 : 500, IsMountedFlashcart());
+}
+
+static bool EnterSdMode(void) {
+    if (!dspico_present) return false;
+    if (DSpico_IsReady() || StartDSpicoSd()) return true;
+    // a mounted SD fails here like the console SD does, it has to be mounted again
+    if (IsMountedFlashcart()) return false;
+    // retry once from a fresh cart init
+    return ReinitCart() && StartDSpicoSd();
+}
+
+int ReadVCartDSpicoSectors(void* buffer, u32 sector, u32 count) {
+    u8* buffer8 = (u8*) buffer;
+    if (!EnterSdMode()) return -1;
+    while (count) {
+        u32 n = min(count, 0x80);
+        if (DSpico_ReadSectors(buffer8, sector, n) != 0) return -1;
+        buffer8 += n * 0x200;
+        sector += n;
+        count -= n;
+    }
+    return 0;
+}
+
+int WriteVCartDSpicoSectors(const void* buffer, u32 sector, u32 count) {
+    const u8* buffer8 = (const u8*) buffer;
+    if (!EnterSdMode()) return -1;
+    while (count) {
+        u32 n = min(count, 0x80);
+        if (DSpico_WriteSectors(buffer8, sector, n) != 0) return -1;
+        buffer8 += n * 0x200;
+        sector += n;
+        count -= n;
+    }
+    return 0;
+}
+
+u64 GetVCartDSpicoSize(void) {
+    return (cart_init && dspico_present && CART_STATE) ? DSpico_GetSdSize() : 0;
+}
+
+bool VCartDSpicoProbeFailed(void) {
+    return dspico_probe_failed;
+}
+
+void RecheckVCartDrive(void) {
+    cart_recheck = cart_init;
+}
+
+u32 InitVCartDrive(bool slow_sd) {
     if (!cart_checked) cart_checked = true;
+    cart_recheck = false;
+    dspico_slow_sd = slow_sd;
     if (!cdata) cdata = (CartData*) malloc(sizeof(CartData));
-    cart_init = (cdata && (InitCartRead(cdata) == 0) && (cdata->cart_size <= FAT_LIMIT));
+    dspico_present = false;
+    dspico_probe_failed = false;
+    info_size = 0;
+    cart_init = ReinitCart() && (cdata->cart_size <= FAT_LIMIT);
+    if (cart_init && (cdata->cart_type & CART_NTR) && DSpico_CheckCart(cdata->header, cdata->cart_id)) {
+        dspico_present = StartDSpicoSd(); // probe, then back to ROM mode
+        dspico_probe_failed = !dspico_present;
+        ReinitCart();
+    }
     if (!cart_init && cdata) {
         free(cdata);
         cdata = NULL;
@@ -33,8 +112,14 @@ u32 InitVCartDrive(void) {
 }
 
 bool ReadVCartDir(VirtualFile* vfile, VirtualDir* vdir) {
+    if ((vdir->index < 0) && cart_recheck) {
+        cart_recheck = false;
+        // keep the DSpico SD usable if the DSpico is still there
+        if (!ReinitCart() || !(cdata->cart_type & CART_NTR) || !DSpico_CheckCart(cdata->header, cdata->cart_id))
+            cart_init = false;
+    }
     if ((vdir->index < 0) && !cart_init)
-        InitVCartDrive();
+        InitVCartDrive(dspico_slow_sd);
     if (!cart_init) return false;
 
     const char* ext = (cdata->cart_type & CART_CTR) ? "3ds" : "nds";
@@ -89,10 +174,15 @@ bool ReadVCartDir(VirtualFile* vfile, VirtualDir* vdir) {
             vfile->flags = VFLAG_DECRYPTED_SAVEGAME | VFLAG_READONLY /* for now */;
             return true;
         } else if (vdir->index == 9) { // gamecart info
-            char info[301];
-            GetCartInfoString(info, sizeof(info), cdata);
+            // while the DSpico SD is active, reuse the known size instead of switching back to the cart
+            if (!info_size || !DSpico_IsDirty()) {
+                char info[301];
+                if (!EnterRomMode()) return false;
+                GetCartInfoString(info, sizeof(info), cdata);
+                info_size = strnlen(info, 300);
+            }
             snprintf(vfile->name, 32, "%s.txt", name);
-            vfile->size = strnlen(info, 300);
+            vfile->size = info_size;
             vfile->flags |= VFLAG_GAMECART_NFO;
             return true;
         }
@@ -102,8 +192,9 @@ bool ReadVCartDir(VirtualFile* vfile, VirtualDir* vdir) {
 }
 
 int ReadVCartFile(const VirtualFile* vfile, void* buffer, u64 offset, u64 count) {
-    u32 foffset = vfile->offset + offset;
     if (!cdata) return -1;
+    u32 foffset = vfile->offset + offset;
+    if (!EnterRomMode()) return -1;
 
     if (vfile->flags & VFLAG_PRIV_HDR)
         return ReadCartPrivateHeader(buffer, foffset, count, cdata);
@@ -120,6 +211,7 @@ int ReadVCartFile(const VirtualFile* vfile, void* buffer, u64 offset, u64 count)
 
 int WriteVCartFile(const VirtualFile* vfile, const void* buffer, u64 offset, u64 count) {
     if (!cdata) return -1;
+    if (!EnterRomMode()) return -1;
     if (vfile->flags & VFLAG_SAVEGAME) {
         int res = WriteCartSave(buffer, offset, count, cdata);
         if (cdata->cart_type & CART_CTR) {
@@ -141,6 +233,7 @@ u64 GetVCartDriveSize(void) {
 void GetVCartTypeString(char* typestr) {
     // typestr needs to be at least 11 + 1 chars big
     if (!cart_init || !cdata) sprintf(typestr, cart_checked ? "EMPTY" : "");
+    else if (dspico_present) sprintf(typestr, "DSPICO CART");
     else sprintf(typestr, "%s%08lX",
         (cdata->cart_type & CART_CTR) ? "CTR" :
         (cdata->cart_type & CART_TWL) ? "TWL" :

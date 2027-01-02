@@ -22,8 +22,10 @@
 // Volume2Partition resolution table
 PARTITION VolToPart[] = {
     {0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0},
-    {5, 0}, {6, 0}, {7, 0}, {8, 0}, {9, 0}
+    {5, 0}, {6, 0}, {7, 0}, {8, 0}, {9, 0},
+    {FAT_FLASHCART_VOLUME, 0}
 };
+STATIC_ASSERT(countof(VolToPart) == FAT_VOLUME_COUNT);
 
 uint64_t GetSDCardSize() {
     if (sdmmc_sdcard_init() != 0) return 0;
